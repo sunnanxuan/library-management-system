@@ -26,14 +26,7 @@ type Query = {
   borrower?: string;
 };
 
-// ---- 示例数据（可替换为接口返回）----
-const seed: BorrowRecord[] = [
-  { id: '1', bookName: '重构', author: 'Martin Fowler', borrower: '张三', status: 'borrowed', borrowAt: '2023-03-21 10:20' },
-  { id: '2', bookName: '活着', author: '余华', borrower: '李四', status: 'returned', borrowAt: '2023-03-18 14:00', returnAt: '2023-03-22 09:10' },
-  { id: '3', bookName: '万历十五年', author: '黄仁宇', borrower: '王五', status: 'overdue', borrowAt: '2023-03-10 16:40' },
-  { id: '4', bookName: '小王子', author: '圣埃克苏佩里', borrower: '赵六', status: 'borrowed', borrowAt: '2023-03-20 08:30' },
-  { id: '5', bookName: '设计模式', author: 'Erich Gamma 等', borrower: '钱七', status: 'returned', borrowAt: '2023-03-01 12:00', returnAt: '2023-03-08 18:20' },
-];
+const API_BASE = process.env.REACT_APP_API_BASE || 'http://localhost:4000/api';
 
 const STATUS_OPTIONS = [
   { label: '借出中', value: 'borrowed' as BorrowStatus },
@@ -51,17 +44,30 @@ const statusTag = (s: BorrowStatus) => {
   return <Tag color={m.color as any} style={{ fontSize: 12, paddingInline: 8 }}>{m.text}</Tag>;
 };
 
+// 小工具：把 Date/ISO 字符串格式化成 YYYY-MM-DD HH:mm
+function fmt(dt?: string | Date): string {
+  if (!dt) return '';
+  const d = typeof dt === 'string' ? new Date(dt) : dt;
+  if (Number.isNaN(d.getTime())) return '';
+  const Y = d.getFullYear();
+  const M = String(d.getMonth() + 1).padStart(2, '0');
+  const D = String(d.getDate()).padStart(2, '0');
+  const h = String(d.getHours()).padStart(2, '0');
+  const m = String(d.getMinutes()).padStart(2, '0');
+  return `${Y}-${M}-${D} ${h}:${m}`;
+}
+
 const BorrowListPage: React.FC = () => {
   const [form] = Form.useForm<Query>();
   const [query, setQuery] = useState<Query>({});
-  const [data, setData] = useState<BorrowRecord[]>(seed);
+  const [data, setData] = useState<BorrowRecord[]>([]);
   const [loading, setLoading] = useState(false);
 
   // 表格内部滚动高度自适应
   const wrapRef = useRef<HTMLDivElement>(null);
   const [tableY, setTableY] = useState<number>(420);
   useEffect(() => {
-    const BOTTOM_GAP = 140; // 预留分页/间距
+    const BOTTOM_GAP = 140;
     const calc = () => {
       const top = wrapRef.current?.getBoundingClientRect().top ?? 0;
       const y = Math.max(220, Math.floor(window.innerHeight - top - BOTTOM_GAP));
@@ -70,6 +76,56 @@ const BorrowListPage: React.FC = () => {
     calc();
     window.addEventListener('resize', calc);
     return () => window.removeEventListener('resize', calc);
+  }, []);
+
+  // 兼容：数组 or { list: [] }
+  const fetchBorrows = async (q: Query = {}) => {
+    try {
+      setLoading(true);
+      const usp = new URLSearchParams();
+      if (q.bookName) usp.set('bookName', q.bookName);
+      if (q.status) usp.set('status', q.status);
+      if (q.borrower) usp.set('borrowerName', q.borrower); // 后端用 borrowerName
+      const url = `${API_BASE}/borrows${usp.toString() ? `?${usp.toString()}` : ''}`;
+
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(await res.text());
+      const json = await res.json();
+
+      const rawList: any[] = Array.isArray(json) ? json : Array.isArray(json?.list) ? json.list : [];
+      const now = Date.now();
+
+      const normalized: BorrowRecord[] = rawList.map((it: any) => {
+        const id = String(it.id || it._id || '');
+        const bookName = it.bookName || it.book?.name || '';
+        const author = it.author || it.book?.author || '';
+        const borrower = it.borrower || it.borrowerName || '';
+        const borrowAt = it.borrowAt || fmt(it.borrowDate);
+        const returnAt = it.returnAt || fmt(it.returnDate);
+
+        // 优先后端 statusComputed；其次用 status；再兜底按 dueDate 推断 overdue
+        let status: BorrowStatus =
+          (it.statusComputed || it.status || 'borrowed') as BorrowStatus;
+        if (!returnAt && (it.status === 'borrowed' || !it.status) && it.dueDate) {
+          const dueMs = new Date(it.dueDate).getTime();
+          if (!Number.isNaN(dueMs) && dueMs < now) status = 'overdue';
+        }
+
+        return { id, bookName, author, borrower, status, borrowAt, returnAt };
+      });
+
+      setData(normalized);
+    } catch (e: any) {
+      console.error('[borrow list] fetch error:', e);
+      message.error(`加载借阅数据失败：${e?.message || e}`);
+      setData([]); // 防御：保证 data 一定是数组
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchBorrows({});
   }, []);
 
   // 下拉选项：从当前数据生成
@@ -82,7 +138,7 @@ const BorrowListPage: React.FC = () => {
     [data]
   );
 
-  // 过滤
+  // 额外在前端再过滤一次（与服务端参数查询叠加）
   const filteredData = useMemo(() => {
     const { bookName, status, borrower } = query;
     return data.filter(d => {
@@ -95,32 +151,37 @@ const BorrowListPage: React.FC = () => {
 
   const onSearch = () => {
     form.validateFields().then(vals => {
-      setLoading(true);
       setQuery(vals);
-      setTimeout(() => setLoading(false), 300);
+      fetchBorrows(vals);
     });
   };
   const onReset = () => {
     form.resetFields();
     setQuery({});
+    fetchBorrows({});
   };
 
-  const markReturn = (record: BorrowRecord) => {
-    if (record.status === 'returned') return;
-    const now = new Date();
-    const yyyy = now.getFullYear();
-    const mm = String(now.getMonth() + 1).padStart(2, '0');
-    const dd = String(now.getDate()).padStart(2, '0');
-    const hh = String(now.getHours()).padStart(2, '0');
-    const mi = String(now.getMinutes()).padStart(2, '0');
-    const ret = `${yyyy}-${mm}-${dd} ${hh}:${mi}`;
-    setData(prev => prev.map(it => it.id === record.id ? { ...it, status: 'returned', returnAt: ret } : it));
-    message.success('已标记为归还');
+  // 标记归还 / 删除 —— 调用后端并刷新
+  const markReturn = async (record: BorrowRecord) => {
+    try {
+      const res = await fetch(`${API_BASE}/borrows/${record.id}/return`, { method: 'PUT' });
+      if (!res.ok) throw new Error(await res.text());
+      message.success('已标记为归还');
+      fetchBorrows(query);
+    } catch (e: any) {
+      message.error(`操作失败：${e?.message || e}`);
+    }
   };
 
-  const onDelete = (record: BorrowRecord) => {
-    setData(prev => prev.filter(it => it.id !== record.id));
-    message.success('已删除');
+  const onDelete = async (record: BorrowRecord) => {
+    try {
+      const res = await fetch(`${API_BASE}/borrows/${record.id}`, { method: 'DELETE' });
+      if (!res.ok) throw new Error(await res.text());
+      message.success('已删除');
+      fetchBorrows(query);
+    } catch (e: any) {
+      message.error(`删除失败：${e?.message || e}`);
+    }
   };
 
   const columns: ColumnsType<BorrowRecord> = [

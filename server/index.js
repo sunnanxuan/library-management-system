@@ -32,11 +32,12 @@ app.get('/health', (_req, res) => res.json({ ok: 1 }));
 // ===== 业务路由挂载 =====
 app.use('/api/categories', require('./routes/categories'));
 app.use('/api/books', require('./routes/books'));
-app.use('/api/upload', require('./routes/upload')); // 包含：表单上传 / URL 拉取到 GridFS
+app.use('/api/borrows', require('./routes/borrows')); // ✅ 新增：借阅相关 API
+app.use('/api/upload', require('./routes/upload'));   // 表单上传 / URL 拉取到 GridFS
 
 // ===== GridFS 文件读取（浏览器直接访问）=====
 const filesRouter = require('./routes/files');
-app.use('/files', filesRouter);     // 建议前端使用该路径显示图片
+app.use('/files', filesRouter);     // 建议前端使用该路径显示图片（/files/:id）
 app.use('/api/files', filesRouter); // 可选：也支持带 /api 前缀访问
 
 // （可选）根路径返回简单信息
@@ -47,6 +48,7 @@ app.get('/', (_req, res) => {
     apis: [
       '/api/categories',
       '/api/books',
+      '/api/borrows',   // ✅ 补充展示
       '/api/upload',
       '/api/files/:id'
     ],

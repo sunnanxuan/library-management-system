@@ -1,38 +1,31 @@
 // src/pages/borrow/add.tsx
 import React, { useMemo, useState, useRef, useEffect } from 'react';
 import {
-  Card, Form, Select, Space, Button, Typography, message,
+  Card, Form, Select, Space, Button, Typography, message, DatePicker,
 } from 'antd';
+import type { Dayjs } from 'dayjs';
+  import dayjs from 'dayjs';
 
 const { Title, Text } = Typography;
 
-const LS_BOOKS = 'books';
-const LS_BORROWS = 'borrows';
+const API_BASE = process.env.REACT_APP_API_BASE || 'http://localhost:4000/api';
 
 type Book = {
-  id: string;
+  id?: string;
+  _id?: string;
   name: string;
   author: string;
-  stock: number;
+  stock?: number;
   category?: string;
   cover?: string;
   desc?: string;
   createdAt?: string;
 };
 
-type BorrowRecord = {
-  id: string;
-  bookId: string;
-  bookName: string;
-  author: string;
-  borrower: string;
-  status: 'borrowed';
-  borrowAt: string; // YYYY-MM-DD HH:mm
-};
-
 type FormValues = {
   bookId?: string;
   borrower?: string;
+  dueDate?: Dayjs;
 };
 
 const USER_OPTIONS = [
@@ -42,103 +35,118 @@ const USER_OPTIONS = [
   { label: '赵六', value: '赵六' },
 ];
 
-function readBooks(): Book[] {
-  const raw = localStorage.getItem(LS_BOOKS);
-  if (!raw) return [];
-  try {
-    return JSON.parse(raw) as Book[];
-  } catch {
-    return [];
-  }
-}
-
-function saveBooks(list: Book[]) {
-  localStorage.setItem(LS_BOOKS, JSON.stringify(list));
-}
-
-function appendBorrow(r: BorrowRecord) {
-  const raw = localStorage.getItem(LS_BORROWS);
-  const list = raw ? (JSON.parse(raw) as BorrowRecord[]) : [];
-  localStorage.setItem(LS_BORROWS, JSON.stringify([r, ...list]));
-}
-
 const BorrowAddPage: React.FC = () => {
   const [form] = Form.useForm<FormValues>();
   const [submitting, setSubmitting] = useState(false);
 
-  const books = useMemo(() => readBooks(), []);
+  // ===== 加载图书 =====
+  const [loadingBooks, setLoadingBooks] = useState(false);
+  const [books, setBooks] = useState<Book[]>([]);
+
+  const fetchBooks = async () => {
+    try {
+      setLoadingBooks(true);
+      const res = await fetch(`${API_BASE}/books`);
+      if (!res.ok) throw new Error(await res.text());
+      const list: Book[] = await res.json();
+
+      // 规范化
+      const normalized = list
+        .map((b) => {
+          const rawId = (b as any).id ?? (b as any)._id;
+          if (!rawId) return null;
+          return {
+            ...b,
+            id: String(rawId),
+            stock: Number((b as any).stock ?? 0),
+          } as Book;
+        })
+        .filter(Boolean) as Book[];
+
+      setBooks(normalized);
+    } catch (e: any) {
+      message.error(`加载图书失败：${e?.message || e}`);
+    } finally {
+      setLoadingBooks(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchBooks();
+  }, []);
+
   const bookOptions = useMemo(
     () =>
       books.map((b) => ({
-        label: `${b.name} - ${b.author}（库存 ${b.stock}）`,
-        value: b.id,
-        disabled: b.stock <= 0,
+        label: `${b.name} - ${b.author}（库存 ${b.stock ?? 0}）`,
+        value: b.id!, // 现在一定存在
       })),
     [books]
   );
 
+  // 当前选择 & 库存
   const selectedBookId = Form.useWatch('bookId', form);
   const selectedBook = useMemo(
     () => books.find((b) => b.id === selectedBookId),
     [books, selectedBookId]
   );
   const stock = selectedBook?.stock ?? 0;
-  const canSubmit = !!selectedBookId && !!form.getFieldValue('borrower') && stock > 0;
 
-  // ---------------- 关键：让白色区域（Card）刚好铺满页面 ----------------
+  // 让 Card 铺满
   const wrapRef = useRef<HTMLDivElement>(null);
   const [bodyMinH, setBodyMinH] = useState<number>(520);
   useEffect(() => {
     const calc = () => {
       const top = wrapRef.current?.getBoundingClientRect().top ?? 0;
-      const BOTTOM_GAP = 90; // 底部留一点呼吸空间
-      const h = Math.max(320, Math.floor(window.innerHeight - top - BOTTOM_GAP));
-      setBodyMinH(h);
+      const BOTTOM_GAP = 90;
+      setBodyMinH(Math.max(320, Math.floor(window.innerHeight - top - BOTTOM_GAP)));
     };
     calc();
     window.addEventListener('resize', calc);
     return () => window.removeEventListener('resize', calc);
   }, []);
-  // -------------------------------------------------------------------
 
+  // ✅ 只有“已选书且库存为 0”禁用；否则都可点击
+  const disableSubmit = !!selectedBook && stock === 0;
+
+  // 提交
   const onFinish = async (values: FormValues) => {
-    if (!values.bookId || !values.borrower) return;
-    const book = books.find((b) => b.id === values.bookId);
-    if (!book) return message.error('未找到所选图书');
-    if (book.stock <= 0) return message.warning('库存不足，无法借阅');
+    // 并发保护：正在提交时，直接忽略
+    if (submitting) return;
 
-    const now = new Date();
-    const yyyy = now.getFullYear();
-    const mm = String(now.getMonth() + 1).padStart(2, '0');
-    const dd = String(now.getDate()).padStart(2, '0');
-    const hh = String(now.getHours()).padStart(2, '0');
-    const mi = String(now.getMinutes()).padStart(2, '0');
-    const borrowAt = `${yyyy}-${mm}-${dd} ${hh}:${mi}`;
+    if (!values.bookId || !values.borrower) {
+      message.error('请完善表单后再创建');
+      return;
+    }
 
-    const record: BorrowRecord = {
-      id: String(Date.now()),
-      bookId: book.id,
-      bookName: book.name,
-      author: book.author,
-      borrower: values.borrower,
-      status: 'borrowed',
-      borrowAt,
-    };
+    const due = (values.dueDate || dayjs().add(30, 'day')).format('YYYY-MM-DD');
 
     try {
       setSubmitting(true);
-      appendBorrow(record);
-      const newBooks = books.map((b) =>
-        b.id === book.id ? { ...b, stock: Math.max(0, (b.stock || 0) - 1) } : b
-      );
-      saveBooks(newBooks);
+      const res = await fetch(`${API_BASE}/borrows`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          bookId: values.bookId,
+          borrowerName: values.borrower,
+          quantity: 1,
+          dueDate: due,
+        }),
+      });
+      if (!res.ok) throw new Error(await res.text());
+
       message.success('创建成功');
       form.resetFields();
+      fetchBooks(); // 刷新库存
     } catch (e: any) {
       message.error(`创建失败：${e?.message || e}`);
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const onFinishFailed = () => {
+    message.error('请完善表单后再创建');
   };
 
   return (
@@ -148,7 +156,7 @@ const BorrowAddPage: React.FC = () => {
         bodyStyle={{
           paddingTop: 12,
           paddingBottom: 12,
-          minHeight: bodyMinH,           // ← 让白色卡片刚好铺满
+          minHeight: bodyMinH,
           display: 'flex',
           flexDirection: 'column',
         }}
@@ -161,6 +169,7 @@ const BorrowAddPage: React.FC = () => {
           labelCol={{ flex: '90px' }}
           wrapperCol={{ span: 20 }}
           onFinish={onFinish}
+          onFinishFailed={onFinishFailed}
           style={{ maxWidth: 720, margin: '0 auto', width: '100%' }}
         >
           <Form.Item
@@ -172,8 +181,10 @@ const BorrowAddPage: React.FC = () => {
             <Select
               placeholder="请选择"
               options={bookOptions}
+              loading={loadingBooks}
               showSearch
               optionFilterProp="label"
+              allowClear
             />
           </Form.Item>
 
@@ -183,7 +194,16 @@ const BorrowAddPage: React.FC = () => {
             rules={[{ required: true, message: '请选择用户' }]}
             style={{ marginBottom: 10 }}
           >
-            <Select placeholder="请选择" options={USER_OPTIONS} />
+            <Select placeholder="请选择" options={USER_OPTIONS} allowClear />
+          </Form.Item>
+
+          <Form.Item
+            label="到期日期"
+            name="dueDate"
+            tooltip="不选择则默认 30 天后到期"
+            style={{ marginBottom: 10 }}
+          >
+            <DatePicker style={{ width: 200 }} />
           </Form.Item>
 
           <Form.Item label="书籍库存" colon style={{ marginBottom: 16 }}>
@@ -198,8 +218,9 @@ const BorrowAddPage: React.FC = () => {
               <Space>
                 <Button
                   type="primary"
-                  htmlType="submit"
-                  disabled={!canSubmit}
+                  htmlType="submit"   // ✅ 仅保留这一种提交方式
+                  disabled={disableSubmit}
+                  title={disableSubmit ? '库存为 0，无法创建' : undefined}
                   loading={submitting}
                 >
                   创建
