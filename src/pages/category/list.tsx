@@ -2,13 +2,15 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Card, Form, Input, Select, Space, Button, Table, Typography, Tag,
-  Popconfirm, message, Drawer, ConfigProvider
+  Popconfirm, message, Drawer, ConfigProvider,
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { PlusOutlined, SearchOutlined, ReloadOutlined } from '@ant-design/icons';
 
 const { Title, Text } = Typography;
-const LS_KEY = 'categories';
+
+// 优先读取 .env 的 REACT_APP_API_BASE，兜底到本地 4000 端口
+const API_BASE = process.env.REACT_APP_API_BASE || 'http://localhost:4000/api';
 
 type Category = {
   id: string;
@@ -27,45 +29,26 @@ const LEVEL_OPTIONS = [
   { label: '级别3', value: 3 },
 ];
 
-// 演示数据
-const seed: Category[] = [
-  { id: '1',  name: '主线分处北北', level: 1, parent: '经常叙及而变', createdAt: '2023-04-13' },
-  { id: '2',  name: '定马义丹常',   level: 1, parent: '警整影引据会', createdAt: '2023-04-13' },
-  { id: '3',  name: '月有春有果收', level: 2, parent: '点词研究会',   createdAt: '2023-04-13' },
-  { id: '4',  name: '或十幸管寒',   level: 2, parent: '布列调查周',   createdAt: '2023-04-13' },
-  { id: '5',  name: '党视名花且',   level: 1, parent: '口庄法迹的',   createdAt: '2023-04-13' },
-  { id: '6',  name: '其长之及',     level: 3, parent: '规臣有参考',   createdAt: '2023-04-13' },
-  { id: '7',  name: '值明状总',     level: 2, parent: '业务需所证',   createdAt: '2023-04-13' },
-  { id: '8',  name: '层臣义劳卸于', level: 3, parent: '了资讯之内',   createdAt: '2023-04-13' },
-  { id: '9',  name: '根赶步而划立', level: 1, parent: '却予群相极盛', createdAt: '2023-04-13' },
-  { id: '10', name: '罗气飞佩你',   level: 2, parent: '倚鲁自伐',     createdAt: '2023-04-13' },
-];
-
 const CategoryListPage: React.FC = () => {
-  // 数据（localStorage 持久化）
-  const [data, setData] = useState<Category[]>(() => {
-    const raw = localStorage.getItem(LS_KEY);
-    return raw ? (JSON.parse(raw) as Category[]) : seed;
-  });
-  useEffect(() => {
-    localStorage.setItem(LS_KEY, JSON.stringify(data));
-  }, [data]);
+  // 数据
+  const [data, setData] = useState<Category[]>([]);
+  const [tableLoading, setTableLoading] = useState(false);
 
   // 查询
   const [form] = Form.useForm<Query>();
   const [query, setQuery] = useState<Query>({});
-  const [loading, setLoading] = useState(false);
 
   // 抽屉（新增 / 编辑）
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editing, setEditing] = useState<Category | null>(null);
   const [editForm] = Form.useForm<CategoryForm>();
+  const [saving, setSaving] = useState(false);
 
-  // ====== 像图书列表一样：表格内部滚动，高度自适应（避免整页滚动） ======
+  // ====== 表格内部滚动，高度自适应（避免整页滚动） ======
   const tableWrapRef = useRef<HTMLDivElement>(null);
   const [tableY, setTableY] = useState<number>(420);
   useEffect(() => {
-    const BOTTOM_GAP = 140; // 分页 + 卡片内边距 + 安全余量
+    const BOTTOM_GAP = 140;
     const calc = () => {
       const top = tableWrapRef.current?.getBoundingClientRect().top ?? 0;
       const vh = window.innerHeight;
@@ -78,37 +61,53 @@ const CategoryListPage: React.FC = () => {
   }, []);
   // =====================================================================
 
-  // 所属分类下拉（由现有数据生成）
+  // 所属分类下拉（由当前数据生成）
   const parentOptions = useMemo(
-    () => Array.from(new Set(data.map(d => d.parent).filter(Boolean) as string[]))
-      .map(n => ({ label: n, value: n })),
+    () =>
+      Array.from(new Set(data.map((d) => d.parent).filter(Boolean) as string[])).map((n) => ({
+        label: n,
+        value: n,
+      })),
     [data]
   );
 
-  // 过滤
-  const filtered = useMemo(() => {
-    const nameQ = (query.name ?? '').trim().toLowerCase();
-    const levelQ = query.level;
-    const parentQ = query.parent ?? '';
-    return data.filter(d => {
-      const byName = !nameQ || d.name.toLowerCase().includes(nameQ);
-      const byLevel = !levelQ || d.level === levelQ;
-      const byParent = !parentQ || d.parent === parentQ;
-      return byName && byLevel && byParent;
-    });
-  }, [data, query]);
+  // 从后端取列表（支持服务端过滤）
+  const fetchList = async (q: Query = query) => {
+    try {
+      setTableLoading(true);
+      const params = new URLSearchParams();
+      if (q.name) params.set('name', q.name);
+      if (q.level) params.set('level', String(q.level));
+      if (q.parent) params.set('parent', q.parent);
+      const url = `${API_BASE}/categories${params.toString() ? `?${params.toString()}` : ''}`;
+
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(await res.text());
+      const list: Category[] = await res.json();
+      setData(list);
+    } catch (e: any) {
+      message.error(`加载分类失败：${e?.message || e}`);
+    } finally {
+      setTableLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchList({});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // 事件
   const onSearch = () => {
-    form.validateFields().then(v => {
-      setLoading(true);
+    form.validateFields().then((v) => {
       setQuery(v);
-      setTimeout(() => setLoading(false), 300);
+      fetchList(v);
     });
   };
   const onReset = () => {
     form.resetFields();
     setQuery({});
+    fetchList({});
   };
 
   const onAdd = () => {
@@ -125,25 +124,58 @@ const CategoryListPage: React.FC = () => {
     });
     setDrawerOpen(true);
   };
-  const onDelete = (record: Category) => {
-    setData(prev => prev.filter(d => d.id !== record.id));
-    message.success('已删除');
+  const onDelete = async (record: Category) => {
+    try {
+      const res = await fetch(`${API_BASE}/categories/${record.id}`, { method: 'DELETE' });
+      if (!res.ok) throw new Error(await res.text());
+      message.success('已删除');
+      fetchList(); // 刷新
+    } catch (e: any) {
+      message.error(`删除失败：${e?.message || e}`);
+    }
   };
 
-  const onSubmit = () => {
-    editForm.validateFields().then((values: CategoryForm) => {
+  const onSubmit = async () => {
+    try {
+      const values = await editForm.validateFields();
+      setSaving(true);
+
       if (editing) {
-        setData(prev => prev.map(d => d.id === editing.id ? { ...d, ...values } : d));
+        // 更新
+        const res = await fetch(`${API_BASE}/categories/${editing.id}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(values),
+        });
+        if (res.status === 409) {
+          message.warning('已存在相同名称与级别的分类');
+          return;
+        }
+        if (!res.ok) throw new Error(await res.text());
         message.success('已保存修改');
       } else {
-        const id = String(Date.now());
-        const createdAt = new Date().toISOString().slice(0, 10);
-        const newCat: Category = { id, createdAt, ...values };
-        setData(prev => [newCat, ...prev]);
+        // 新增
+        const res = await fetch(`${API_BASE}/categories`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(values),
+        });
+        if (res.status === 409) {
+          message.warning('已存在相同名称与级别的分类');
+          return;
+        }
+        if (!res.ok) throw new Error(await res.text());
         message.success('新增成功');
       }
+
       setDrawerOpen(false);
-    });
+      fetchList(); // 刷新列表
+    } catch (e: any) {
+      if (e?.errorFields) return; // 表单校验未通过
+      message.error(`保存失败：${e?.message || e}`);
+    } finally {
+      setSaving(false);
+    }
   };
 
   // 列
@@ -161,8 +193,10 @@ const CategoryListPage: React.FC = () => {
       dataIndex: 'level',
       key: 'level',
       width: 120,
-      render: (lv: number) => <Tag color="green" style={{ fontSize: 12, paddingInline: 8 }}>{`级别${lv}`}</Tag>,
-      filters: LEVEL_OPTIONS.map(o => ({ text: o.label, value: o.value })),
+      render: (lv: number) => (
+        <Tag color="green" style={{ fontSize: 12, paddingInline: 8 }}>{`级别${lv}`}</Tag>
+      ),
+      filters: LEVEL_OPTIONS.map((o) => ({ text: o.label, value: o.value })),
       onFilter: (val, rec) => rec.level === Number(val),
       sorter: (a, b) => a.level - b.level,
     },
@@ -171,8 +205,13 @@ const CategoryListPage: React.FC = () => {
       dataIndex: 'parent',
       key: 'parent',
       width: 260,
-      render: (v?: string) => v ? <span style={{ fontSize: 12, fontWeight: 600 }}>{v}</span> : <Text type="secondary" style={{ fontWeight: 600 }}>—</Text>,
-      filters: parentOptions.map(o => ({ text: o.label, value: o.value })),
+      render: (v?: string) =>
+        v ? (
+          <span style={{ fontSize: 12, fontWeight: 600 }}>{v}</span>
+        ) : (
+          <Text type="secondary" style={{ fontWeight: 600 }}>—</Text>
+        ),
+      filters: parentOptions.map((o) => ({ text: o.label, value: o.value })),
       onFilter: (val, rec) => rec.parent === val,
     },
     {
@@ -190,9 +229,13 @@ const CategoryListPage: React.FC = () => {
       fixed: 'right',
       render: (_, record) => (
         <Space>
-          <Button type="link" size="small" style={{ fontWeight: 600 }} onClick={() => onEdit(record)}>编辑</Button>
+          <Button type="link" size="small" style={{ fontWeight: 600 }} onClick={() => onEdit(record)}>
+            编辑
+          </Button>
           <Popconfirm title="确认删除该分类？" onConfirm={() => onDelete(record)}>
-            <Button type="link" size="small" danger style={{ fontWeight: 600 }}>删除</Button>
+            <Button type="link" size="small" danger style={{ fontWeight: 600 }}>
+              删除
+            </Button>
           </Popconfirm>
         </Space>
       ),
@@ -202,7 +245,11 @@ const CategoryListPage: React.FC = () => {
   return (
     <Card
       title={<Title level={5} style={{ margin: 0, fontSize: 22, fontWeight: 700 }}>分类列表</Title>}
-      extra={<Button type="primary" size="small" icon={<PlusOutlined />} onClick={onAdd} style={{ fontWeight: 600 }}>添加</Button>}
+      extra={
+        <Button type="primary" size="small" icon={<PlusOutlined />} onClick={onAdd} style={{ fontWeight: 600 }}>
+          添加
+        </Button>
+      }
       bodyStyle={{ paddingTop: 12, paddingBottom: 8 }}
     >
       {/* 筛选区（小号 + 加粗） */}
@@ -224,7 +271,14 @@ const CategoryListPage: React.FC = () => {
         </Form.Item>
         <Form.Item>
           <Space>
-            <Button type="primary" size="small" htmlType="submit" icon={<SearchOutlined />} loading={loading} style={{ fontWeight: 600 }}>
+            <Button
+              type="primary"
+              size="small"
+              htmlType="submit"
+              icon={<SearchOutlined />}
+              style={{ fontWeight: 600 }}
+              loading={tableLoading}
+            >
               搜索
             </Button>
             <Button size="small" onClick={onReset} icon={<ReloadOutlined />} style={{ fontWeight: 600 }}>
@@ -250,17 +304,17 @@ const CategoryListPage: React.FC = () => {
           <Table<Category>
             rowKey="id"
             columns={columns}
-            dataSource={filtered}
-            loading={loading}
+            dataSource={data}
+            loading={tableLoading}
             pagination={{ pageSize: 10, showSizeChanger: false, size: 'small', style: { marginTop: 8 } }}
-            scroll={{ x: 980, y: tableY }}  // ← 只在表格内部滚动
+            scroll={{ x: 980, y: tableY }} // ← 只在表格内部滚动
             sticky
             size="small"
           />
         </ConfigProvider>
       </div>
 
-      {/* 新增/编辑 抽屉 */}
+      {/* 新增/编辑 抽屉（保存走后端） */}
       <Drawer
         title={editing ? '编辑分类' : '新增分类'}
         open={drawerOpen}
@@ -270,7 +324,9 @@ const CategoryListPage: React.FC = () => {
         extra={
           <Space>
             <Button onClick={() => setDrawerOpen(false)}>取消</Button>
-            <Button type="primary" onClick={onSubmit}>保存</Button>
+            <Button type="primary" loading={saving} onClick={onSubmit}>
+              保存
+            </Button>
           </Space>
         }
       >
