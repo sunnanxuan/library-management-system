@@ -7,7 +7,7 @@ import {
 import type { UploadFile } from 'antd/es/upload/interface';
 import { EyeOutlined, PlusOutlined } from '@ant-design/icons';
 import type { Dayjs } from 'dayjs';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 
 const { Title } = Typography;
 
@@ -39,12 +39,28 @@ type CascaderOption = {
   children?: CascaderOption[];
 };
 
+type BookDetail = {
+  _id: string;
+  name: string;
+  author: string;
+  category?: string;     // 后端存的是最后一级名称
+  cover?: string;        // 可能是 GridFS 直链 /files/:id 或外链
+  publishDate?: string;  // YYYY-MM-DD
+  stock?: number;
+  desc?: string;
+  createdAt?: string;
+};
+
 const BookAddPage: React.FC = () => {
   const navigate = useNavigate();
+  const params = useParams<{ id: string }>();
+  const isEdit = !!params.id; // 有 id 就是编辑
   const [form] = Form.useForm<AddBookForm>();
+
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewUrl, setPreviewUrl] = useState<string>('');
   const [submitting, setSubmitting] = useState(false);
+  const [loadingDetail, setLoadingDetail] = useState(false);
 
   // ✅ notification 上下文（确保一定能弹出）
   const [api, contextHolder] = notification.useNotification();
@@ -71,9 +87,54 @@ const BookAddPage: React.FC = () => {
     }
   };
 
+  /** 加载图书详情（编辑时） */
+  const fetchDetail = async (id: string) => {
+    try {
+      setLoadingDetail(true);
+      const res = await fetch(`${API_BASE}/books/${id}`);
+      if (!res.ok) throw new Error(await res.text());
+      const detail: BookDetail = await res.json();
+
+      // 由于后端只保存了“最后一级分类名称”，这里把级联回填为 [category] 即可
+      const categoryPath = detail.category ? [detail.category] : undefined;
+
+      form.setFieldsValue({
+        name: detail.name,
+        author: detail.author,
+        categoryPath,
+        cover: detail.cover,
+        stock: detail.stock ?? 0,
+        desc: detail.desc,
+        // publishDate 在后端是字符串（YYYY-MM-DD），这里就不回填 Dayjs 了（也可用 dayjs(detail.publishDate)）
+      });
+
+      // 如果有封面，展示在 Upload 中
+      if (detail.cover) {
+        setFileList([{
+          uid: '-1',
+          name: 'cover',
+          status: 'done',
+          url: detail.cover,
+        }]);
+      } else {
+        setFileList([]);
+      }
+    } catch (e: any) {
+      message.error(`加载图书详情失败：${e?.message || e}`);
+    } finally {
+      setLoadingDetail(false);
+    }
+  };
+
   useEffect(() => {
     fetchCategories();
   }, []);
+
+  useEffect(() => {
+    if (isEdit && params.id) {
+      fetchDetail(params.id);
+    }
+  }, [isEdit, params.id]);
 
   /** 把扁平的分类（name/level/parent）构造成级联选项 */
   const cascaderOptions: CascaderOption[] = useMemo(() => {
@@ -141,7 +202,7 @@ const BookAddPage: React.FC = () => {
     }
   };
 
-  /** 提交：把 category 取选中的最后一级名称 */
+  /** 提交：把 category 取选中的最后一级名称；编辑则走 PUT */
   const onFinish = async (values: AddBookForm) => {
     const category =
       values.categoryPath && values.categoryPath.length
@@ -165,17 +226,24 @@ const BookAddPage: React.FC = () => {
 
     try {
       setSubmitting(true);
-      const res = await fetch(`${API_BASE}/books`, {
-        method: 'POST',
+
+      const url = isEdit && params.id
+        ? `${API_BASE}/books/${params.id}`
+        : `${API_BASE}/books`;
+
+      const method = isEdit ? 'PUT' : 'POST';
+
+      const res = await fetch(url, {
+        method,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
       if (!res.ok) throw new Error(await res.text());
 
-      // ✅ 这里给出“添加成功”明显提示（带跳转按钮）
+      // ✅ 明显提示（带跳转按钮）
       api.success({
-        message: '添加成功',
-        description: `已创建图书「${payload.name}」`,
+        message: isEdit ? '保存成功' : '添加成功',
+        description: `图书「${payload.name}」已${isEdit ? '更新' : '创建'}`,
         placement: 'topRight',
         duration: 2.5,
         btn: (
@@ -184,13 +252,14 @@ const BookAddPage: React.FC = () => {
           </Button>
         ),
       });
-      // 兜底一条轻提示（即使 notification 因全局配置不显示）
-      message.success('创建成功');
+      message.success(isEdit ? '保存成功' : '创建成功');
 
-      form.resetFields();
-      setFileList([]);
+      if (!isEdit) {
+        form.resetFields();
+        setFileList([]);
+      }
     } catch (e: any) {
-      message.error(`创建失败：${e?.message || e}`);
+      message.error(`${isEdit ? '保存失败' : '创建失败'}：${e?.message || e}`);
     } finally {
       setSubmitting(false);
     }
@@ -198,8 +267,13 @@ const BookAddPage: React.FC = () => {
 
   return (
     <Card
-      title={<Title level={5} style={{ margin: 0, fontSize: 20, fontWeight: 700 }}>图书添加</Title>}
+      title={
+        <Title level={5} style={{ margin: 0, fontSize: 20, fontWeight: 700 }}>
+          {isEdit ? '图书编辑' : '图书添加'}
+        </Title>
+      }
       bodyStyle={{ paddingTop: 16, paddingBottom: 16 }}
+      loading={loadingDetail}
     >
       {/* 🔔 必须渲染在页面里，notification 才能工作 */}
       {contextHolder}
@@ -282,9 +356,12 @@ const BookAddPage: React.FC = () => {
 
         <Form.Item label=" " colon={false}>
           <div style={{ textAlign: 'center' }}>
-            <Button type="primary" htmlType="submit" loading={submitting}>
-              创建
-            </Button>
+            <Space>
+              <Button onClick={() => navigate(-1)}>返回</Button>
+              <Button type="primary" htmlType="submit" loading={submitting}>
+                {isEdit ? '保存' : '创建'}
+              </Button>
+            </Space>
           </div>
         </Form.Item>
       </Form>

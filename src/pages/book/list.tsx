@@ -2,10 +2,11 @@
 import React, { useMemo, useState, useEffect, useRef } from 'react';
 import {
   Card, Form, Input, Select, Space, Button, Table, Typography, Image,
-  Popconfirm, message, Drawer, InputNumber, ConfigProvider,
+  Popconfirm, message, ConfigProvider,
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { PlusOutlined, SearchOutlined, ReloadOutlined } from '@ant-design/icons';
+import { useNavigate } from 'react-router-dom';
 
 const { Text, Paragraph, Title } = Typography;
 
@@ -27,20 +28,11 @@ type Book = {
 
 type Query = { name?: string; author?: string; category?: string };
 
-// 表单的类型（不含 id / createdAt）
-type BookForm = {
-  name: string;
-  author: string;
-  category?: string;
-  cover?: string;
-  desc?: string;
-  stock: number;
-};
-
 // 分类（只需要名称，后端返回里通常还有 level/parent）
 type Category = { name: string; level?: number; parent?: string };
 
 const BookList: React.FC = () => {
+  const navigate = useNavigate();
   const [form] = Form.useForm<Query>();
   const [query, setQuery] = useState<Query>({});
   const [data, setData] = useState<Book[]>([]);
@@ -125,36 +117,27 @@ const BookList: React.FC = () => {
     fetchBooks({});
   };
 
-  // 抽屉：添加/编辑
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  const [editing, setEditing] = useState<Book | null>(null);
-  const [editForm] = Form.useForm<BookForm>();
-
+  // 新增：跳转到 /book/add
   const onAdd = () => {
-    setEditing(null);
-    editForm.resetFields();
-    editForm.setFieldsValue({ stock: 0 });
-    setDrawerOpen(true);
+    navigate('/book/add');
   };
 
+  // 编辑：跳转到 /book/edit/:id
   const onEdit = (record: Book) => {
-    setEditing(record);
-    const { name, author, category, cover, desc, stock } = record;
-    editForm.setFieldsValue({
-      name,
-      author,
-      category,
-      cover,
-      desc,
-      stock: typeof stock === 'number' ? stock : 0,
-    });
-    setDrawerOpen(true);
+    const id = record.id ?? record._id;
+    if (!id) {
+      message.error('无效的图书 ID');
+      return;
+    }
+    navigate(`/book/edit/${id}`);
   };
 
+  // 删除：后端删除后刷新列表
   const onDelete = async (record: Book) => {
-    if (!record.id) return;
+    const id = record.id ?? record._id;
+    if (!id) return;
     try {
-      const res = await fetch(`${API_BASE}/books/${record.id}`, { method: 'DELETE' });
+      const res = await fetch(`${API_BASE}/books/${id}`, { method: 'DELETE' });
       if (!res.ok) throw new Error(await res.text());
       message.success('已删除');
       fetchBooks(query);
@@ -163,37 +146,7 @@ const BookList: React.FC = () => {
     }
   };
 
-  const onSubmitBook = async () => {
-    try {
-      const values = await editForm.validateFields();
-      if (editing?.id) {
-        // 更新
-        const res = await fetch(`${API_BASE}/books/${editing.id}`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(values),
-        });
-        if (!res.ok) throw new Error(await res.text());
-        message.success('已保存修改');
-      } else {
-        // 新增
-        const res = await fetch(`${API_BASE}/books`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(values),
-        });
-        if (!res.ok) throw new Error(await res.text());
-        message.success('新增成功');
-      }
-      setDrawerOpen(false);
-      fetchBooks(query); // 刷新当前查询结果
-    } catch (e: any) {
-      if (e?.errorFields) return; // 表单校验错误
-      message.error(`保存失败：${e?.message || e}`);
-    }
-  };
-
-  const columns: ColumnsType<Book> = [
+  const columns: ColumnsType<Book> = useMemo(() => [
     {
       title: <span style={{ fontWeight: 700 }}>名称</span>,
       dataIndex: 'name',
@@ -280,7 +233,8 @@ const BookList: React.FC = () => {
       ),
       fixed: 'right',
     },
-  ];
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  ], [categoryOptions]);
 
   return (
     <Card
@@ -290,7 +244,13 @@ const BookList: React.FC = () => {
         </Title>
       }
       extra={
-        <Button type="primary" size="small" icon={<PlusOutlined />} onClick={onAdd} style={{ fontWeight: 600 }}>
+        <Button
+          type="primary"
+          size="small"
+          icon={<PlusOutlined />}
+          onClick={onAdd} // 跳转 /book/add
+          style={{ fontWeight: 600 }}
+        >
           添加
         </Button>
       }
@@ -356,47 +316,6 @@ const BookList: React.FC = () => {
           />
         </ConfigProvider>
       </div>
-
-      {/* 添加/编辑 抽屉（调用后端保存） */}
-      <Drawer
-        title={editing ? '编辑图书' : '添加图书'}
-        open={drawerOpen}
-        onClose={() => setDrawerOpen(false)}
-        width={520}
-        destroyOnClose
-        extra={
-          <Space>
-            <Button onClick={() => setDrawerOpen(false)}>取消</Button>
-            <Button type="primary" onClick={onSubmitBook}>保存</Button>
-          </Space>
-        }
-      >
-        <Form<BookForm> layout="vertical" form={editForm}>
-          <Form.Item name="name" label="名称" rules={[{ required: true, message: '请输入名称' }]}>
-            <Input placeholder="如：重构" />
-          </Form.Item>
-          <Form.Item name="author" label="作者" rules={[{ required: true, message: '请输入作者' }]}>
-            <Input placeholder="如：Martin Fowler" />
-          </Form.Item>
-          <Form.Item name="category" label="分类">
-            <Select
-              allowClear
-              placeholder="请选择分类"
-              options={categoryOptions}
-              loading={catLoading}
-            />
-          </Form.Item>
-          <Form.Item name="cover" label="封面地址">
-            <Input placeholder="图片 URL" />
-          </Form.Item>
-          <Form.Item name="desc" label="描述">
-            <Input.TextArea rows={4} placeholder="简介/备注" />
-          </Form.Item>
-          <Form.Item name="stock" label="库存" rules={[{ required: true, message: '请输入库存' }]}>
-            <InputNumber min={0} style={{ width: '100%' }} />
-          </Form.Item>
-        </Form>
-      </Drawer>
     </Card>
   );
 };

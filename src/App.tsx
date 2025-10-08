@@ -52,6 +52,7 @@ const App: React.FC = () => {
           <Route path="book">
             <Route path="list" element={<BookListPage />} />
             <Route path="add" element={<BookAddPage />} />
+            <Route path="edit/:id" element={<BookAddPage />} />
           </Route>
 
           {/* 借阅模块 —— 现在在布局里 */}
