@@ -2,66 +2,59 @@
 import React, { useMemo, useState, useEffect, useRef } from 'react';
 import {
   Card, Form, Input, Select, Space, Button, Table, Typography, Image,
-  Popconfirm, message, Drawer, InputNumber, ConfigProvider
+  Popconfirm, message, Drawer, InputNumber, ConfigProvider,
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { PlusOutlined, SearchOutlined, ReloadOutlined } from '@ant-design/icons';
 
 const { Text, Paragraph, Title } = Typography;
 
+// 后端 API 根地址（前端 .env 可配置 REACT_APP_API_BASE）
+const API_BASE = process.env.REACT_APP_API_BASE || 'http://localhost:4000/api';
+
 type Book = {
-  id: string;
+  id?: string;           // 后端可能返回 id
+  _id?: string;          // 或 _id，这里做兼容
   name: string;
   cover?: string;
   author: string;
   category?: string;
   desc?: string;
   stock: number;
-  createdAt: string;
+  publishDate?: string;
+  createdAt?: string;
 };
 
-// 表单的类型（不含 id 和 createdAt）
-type BookForm = Omit<Book, 'id' | 'createdAt'>;
-
-const CATEGORY_OPTIONS = [
-  { label: '文学', value: '文学' },
-  { label: '历史', value: '历史' },
-  { label: '计算机', value: '计算机' },
-  { label: '管理', value: '管理' },
-  { label: '其他', value: '其他' },
-];
-
-const seed: Book[] = [
-  { id: '1', name: '背影', cover: 'https://picsum.photos/seed/book1/80/80', author: '朱自清', category: '文学', desc: '现代散文代表作，亲情细腻感人。', stock: 100, createdAt: '2023-03-23' },
-  { id: '2', name: '万历十五年', cover: 'https://picsum.photos/seed/book2/80/80', author: '黄仁宇', category: '历史', desc: '以制度视角审视明朝的关键一年。', stock: 72, createdAt: '2023-03-23' },
-  { id: '3', name: '重构', cover: 'https://picsum.photos/seed/book3/80/80', author: 'Martin Fowler', category: '计算机', desc: '通过小步修改改善代码设计的经典。', stock: 66, createdAt: '2023-03-23' },
-  { id: '4', name: '穷查理宝典', cover: 'https://picsum.photos/seed/book4/80/80', author: '彼得·考夫曼', category: '管理', desc: '查理·芒格的思维模型与人生智慧。', stock: 77, createdAt: '2023-03-23' },
-  { id: '5', name: '人类简史', cover: 'https://picsum.photos/seed/book5/80/80', author: '尤瓦尔·赫拉利', category: '历史', desc: '从认知革命到科学革命的人类全史。', stock: 91, createdAt: '2023-03-23' },
-  { id: '6', name: '活着', cover: 'https://picsum.photos/seed/book6/80/80', author: '余华', category: '文学', desc: '一个普通农民的一生，悲欢离合。', stock: 88, createdAt: '2023-03-23' },
-  { id: '7', name: '小王子', cover: 'https://picsum.photos/seed/book7/80/80', author: '圣埃克苏佩里', category: '文学', desc: '童话般的哲理故事，适合各个年龄层。', stock: 120, createdAt: '2023-03-23' },
-  { id: '8', name: '设计模式', cover: 'https://picsum.photos/seed/book8/80/80', author: 'Erich Gamma 等', category: '计算机', desc: '软件设计中常见问题的解决方案。', stock: 54, createdAt: '2023-03-23' },
-  { id: '9', name: '原则', cover: 'https://picsum.photos/seed/book9/80/80', author: '瑞·达利欧', category: '管理', desc: '桥水基金创始人的生活与工作原则。', stock: 60, createdAt: '2023-03-23' },
-  { id: '10', name: '时间简史', cover: 'https://picsum.photos/seed/book10/80/80', author: '斯蒂芬·霍金', category: '其他', desc: '宇宙学的通俗读物，探索时间与空间。', stock: 45, createdAt: '2023-03-23' },
-  { id: '11', name: '活着', cover: 'https://picsum.photos/seed/book11/80/80', author: '余华', category: '文学', desc: '一个普通农民的一生，悲欢离合。', stock: 88, createdAt: '2023-03-23' },
-  { id: '12', name: '小王子', cover: 'https://picsum.photos/seed/book12/80/80', author: '圣埃克苏佩里', category: '文学', desc: '童话般的哲理故事，适合各个年龄层。', stock: 120, createdAt: '2023-03-23' },
-  { id: '13', name: '设计模式', cover: 'https://picsum.photos/seed/book13/80/80', author: 'Erich Gamma 等', category: '计算机', desc: '软件设计中常见问题的解决方案。', stock: 54, createdAt: '2023-03-23' },
-  { id: '14', name: '原则', cover: 'https://picsum.photos/seed/book14/80/80', author: '瑞·达利欧', category: '管理', desc: '桥水基金创始人的生活与工作原则。', stock: 60, createdAt: '2023-03-23' },
-  { id: '15', name: '时间简史', cover: 'https://picsum.photos/seed/book15/80/80', author: '斯蒂芬·霍金', category: '其他', desc: '宇宙学的通俗读物，探索时间与空间。', stock: 45, createdAt: '2023-03-23' },
-];
-
 type Query = { name?: string; author?: string; category?: string };
+
+// 表单的类型（不含 id / createdAt）
+type BookForm = {
+  name: string;
+  author: string;
+  category?: string;
+  cover?: string;
+  desc?: string;
+  stock: number;
+};
+
+// 分类（只需要名称，后端返回里通常还有 level/parent）
+type Category = { name: string; level?: number; parent?: string };
 
 const BookList: React.FC = () => {
   const [form] = Form.useForm<Query>();
   const [query, setQuery] = useState<Query>({});
-  const [data, setData] = useState<Book[]>(seed);
+  const [data, setData] = useState<Book[]>([]);
   const [loading, setLoading] = useState(false);
 
-  // ====== 关键：表格内部滚动高度自适应，额外预留更大底部空间，避免出现页面整体滚动条 ======
+  // 分类选项（从后端取并按名称去重）
+  const [catLoading, setCatLoading] = useState(false);
+  const [categoryOptions, setCategoryOptions] = useState<{ label: string; value: string }[]>([]);
+
+  // ====== 表格内部滚动高度自适应，避免整页滚动 ======
   const tableWrapRef = useRef<HTMLDivElement>(null);
   const [tableY, setTableY] = useState<number>(420);
   useEffect(() => {
-    const BOTTOM_GAP = 140; // 可按需要调大/调小：包含分页高度 + 卡片内边距 + 安全余量
+    const BOTTOM_GAP = 140;
     const calc = () => {
       const vh = window.innerHeight;
       const top = tableWrapRef.current?.getBoundingClientRect().top ?? 0;
@@ -72,49 +65,64 @@ const BookList: React.FC = () => {
     window.addEventListener('resize', calc);
     return () => window.removeEventListener('resize', calc);
   }, []);
-  // ========================================================================
+  // ===================================================
 
-  const filteredData = useMemo(() => {
-    const qName = (query.name ?? '').toLowerCase();
-    const qAuthor = (query.author ?? '').toLowerCase();
-    const qCat = query.category ?? '';
-    return data.filter((b) => {
-      const hitName = !qName || b.name.toLowerCase().includes(qName);
-      const hitAuthor = !qAuthor || b.author.toLowerCase().includes(qAuthor);
-      const hitCat = !qCat || b.category === qCat;
-      return hitName && hitAuthor && hitCat;
-    });
-  }, [data, query]);
+  // 拉取分类（去重只保留 name）
+  const fetchCategories = async () => {
+    try {
+      setCatLoading(true);
+      const res = await fetch(`${API_BASE}/categories`);
+      if (!res.ok) throw new Error(await res.text());
+      const list: Category[] = await res.json();
+      const uniq = Array.from(new Set(list.map(c => c.name))).map(n => ({ label: n, value: n }));
+      setCategoryOptions(uniq);
+    } catch (e: any) {
+      message.error(`分类加载失败：${e?.message || e}`);
+    } finally {
+      setCatLoading(false);
+    }
+  };
 
+  // 拉取图书列表
+  const fetchBooks = async (q: Query = {}) => {
+    try {
+      setLoading(true);
+      const usp = new URLSearchParams();
+      if (q.name) usp.set('name', q.name);
+      if (q.author) usp.set('author', q.author);
+      if (q.category) usp.set('category', q.category);
+      const url = `${API_BASE}/books${usp.toString() ? `?${usp.toString()}` : ''}`;
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(await res.text());
+      const list: Book[] = await res.json();
+      // 兼容 id / _id
+      const normalized = list.map(b => ({ ...b, id: b.id || b._id }) as Book);
+      setData(normalized);
+    } catch (e: any) {
+      message.error(`加载图书失败：${e?.message || e}`);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchCategories();
+    fetchBooks({});
+  }, []);
+
+  // 查询
   const onSearch = () => {
     form.validateFields().then((values) => {
-      setLoading(true);
       setQuery(values);
-      setTimeout(() => setLoading(false), 400);
+      fetchBooks(values);
     });
   };
 
+  // 清空
   const onReset = () => {
     form.resetFields();
     setQuery({});
-  };
-
-  const onAdd = () => {
-    setEditing(null);
-    editForm.resetFields();
-    setDrawerOpen(true);
-  };
-
-  const onEdit = (record: Book) => {
-    setEditing(record);
-    const { name, author, category, cover, desc, stock } = record;
-    editForm.setFieldsValue({ name, author, category, cover, desc, stock });
-    setDrawerOpen(true);
-  };
-
-  const onDelete = (record: Book) => {
-    setData((prev) => prev.filter((b) => b.id !== record.id));
-    message.success('已删除');
+    fetchBooks({});
   };
 
   // 抽屉：添加/编辑
@@ -122,20 +130,67 @@ const BookList: React.FC = () => {
   const [editing, setEditing] = useState<Book | null>(null);
   const [editForm] = Form.useForm<BookForm>();
 
-  const onSubmitBook = () => {
-    editForm.validateFields().then((values: BookForm) => {
-      if (editing) {
-        setData((prev) => prev.map((b) => (b.id === editing.id ? { ...b, ...values } : b)));
+  const onAdd = () => {
+    setEditing(null);
+    editForm.resetFields();
+    editForm.setFieldsValue({ stock: 0 });
+    setDrawerOpen(true);
+  };
+
+  const onEdit = (record: Book) => {
+    setEditing(record);
+    const { name, author, category, cover, desc, stock } = record;
+    editForm.setFieldsValue({
+      name,
+      author,
+      category,
+      cover,
+      desc,
+      stock: typeof stock === 'number' ? stock : 0,
+    });
+    setDrawerOpen(true);
+  };
+
+  const onDelete = async (record: Book) => {
+    if (!record.id) return;
+    try {
+      const res = await fetch(`${API_BASE}/books/${record.id}`, { method: 'DELETE' });
+      if (!res.ok) throw new Error(await res.text());
+      message.success('已删除');
+      fetchBooks(query);
+    } catch (e: any) {
+      message.error(`删除失败：${e?.message || e}`);
+    }
+  };
+
+  const onSubmitBook = async () => {
+    try {
+      const values = await editForm.validateFields();
+      if (editing?.id) {
+        // 更新
+        const res = await fetch(`${API_BASE}/books/${editing.id}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(values),
+        });
+        if (!res.ok) throw new Error(await res.text());
         message.success('已保存修改');
       } else {
-        const id = String(Date.now());
-        const createdAt = new Date().toISOString().slice(0, 10);
-        const newBook: Book = { id, createdAt, ...values };
-        setData((prev) => [newBook, ...prev]);
+        // 新增
+        const res = await fetch(`${API_BASE}/books`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(values),
+        });
+        if (!res.ok) throw new Error(await res.text());
         message.success('新增成功');
       }
       setDrawerOpen(false);
-    });
+      fetchBooks(query); // 刷新当前查询结果
+    } catch (e: any) {
+      if (e?.errorFields) return; // 表单校验错误
+      message.error(`保存失败：${e?.message || e}`);
+    }
   };
 
   const columns: ColumnsType<Book> = [
@@ -174,8 +229,8 @@ const BookList: React.FC = () => {
       width: 120,
       render: (v?: string) =>
         v ? <span style={{ fontSize: 12, fontWeight: 600 }}>{v}</span> : <Text type="secondary" style={{ fontWeight: 600 }}>—</Text>,
-      filters: CATEGORY_OPTIONS.map((c) => ({ text: c.label, value: c.value })),
-      onFilter: (val, record) => record.category === val,
+      filters: categoryOptions.map(c => ({ text: c.label, value: c.value })),
+      onFilter: (val, record) => record.category === (val as string),
     },
     {
       title: <span style={{ fontWeight: 700 }}>描述</span>,
@@ -197,15 +252,15 @@ const BookList: React.FC = () => {
       key: 'stock',
       width: 100,
       render: (v: number) => <span style={{ fontSize: 12, fontWeight: 600 }}>{v}</span>,
-      sorter: (a, b) => a.stock - b.stock,
+      sorter: (a, b) => (a.stock || 0) - (b.stock || 0),
     },
     {
       title: <span style={{ fontWeight: 700 }}>创建时间</span>,
       dataIndex: 'createdAt',
       key: 'createdAt',
       width: 140,
-      render: (v: string) => <span style={{ fontSize: 12, fontWeight: 600 }}>{v}</span>,
-      sorter: (a, b) => a.createdAt.localeCompare(b.createdAt),
+      render: (v?: string) => <span style={{ fontSize: 12, fontWeight: 600 }}>{v || '—'}</span>,
+      sorter: (a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''),
     },
     {
       title: <span style={{ fontWeight: 700 }}>操作</span>,
@@ -239,15 +294,15 @@ const BookList: React.FC = () => {
           添加
         </Button>
       }
-      bodyStyle={{ paddingTop: 12, paddingBottom: 8 }} // ↓ 缩小卡片底部留白
+      bodyStyle={{ paddingTop: 12, paddingBottom: 8 }}
     >
-      {/* 筛选区（小号 + 加粗） */}
+      {/* 筛选区 */}
       <Form<Query>
         form={form}
         layout="inline"
         size="small"
         onFinish={onSearch}
-        style={{ marginBottom: 8, display: 'flex', flexWrap: 'wrap', gap: 12 }} // ↓ 降低与表格间距
+        style={{ marginBottom: 8, display: 'flex', flexWrap: 'wrap', gap: 12 }}
       >
         <Form.Item name="name" label={<span style={{ fontWeight: 600 }}>名称</span>}>
           <Input allowClear placeholder="请输入" style={{ width: 220, fontWeight: 600 }} />
@@ -259,7 +314,8 @@ const BookList: React.FC = () => {
           <Select
             allowClear
             placeholder="请选择"
-            options={CATEGORY_OPTIONS}
+            options={categoryOptions}
+            loading={catLoading}
             style={{ width: 200, fontWeight: 600 }}
           />
         </Form.Item>
@@ -275,7 +331,7 @@ const BookList: React.FC = () => {
         </Form.Item>
       </Form>
 
-      {/* 表格区域（小号 + 加粗 + 内部滚动，自适应高度） */}
+      {/* 表格区域（内部滚动 + 自适应高度） */}
       <div ref={tableWrapRef}>
         <ConfigProvider
           theme={{
@@ -289,19 +345,19 @@ const BookList: React.FC = () => {
           }}
         >
           <Table<Book>
-            rowKey="id"
+            rowKey={(r) => r.id || r._id!}
             columns={columns}
-            dataSource={filteredData}
+            dataSource={data}
             loading={loading}
             pagination={{ pageSize: 10, showSizeChanger: false, size: 'small', style: { marginTop: 8 } }}
-            scroll={{ x: 980, y: tableY }}   // 只在表格内滚动
-            sticky                            // 表头吸顶
+            scroll={{ x: 980, y: tableY }}
+            sticky
             size="small"
           />
         </ConfigProvider>
       </div>
 
-      {/* 添加/编辑 抽屉 */}
+      {/* 添加/编辑 抽屉（调用后端保存） */}
       <Drawer
         title={editing ? '编辑图书' : '添加图书'}
         open={drawerOpen}
@@ -323,7 +379,12 @@ const BookList: React.FC = () => {
             <Input placeholder="如：Martin Fowler" />
           </Form.Item>
           <Form.Item name="category" label="分类">
-            <Select allowClear options={CATEGORY_OPTIONS} placeholder="请选择分类" />
+            <Select
+              allowClear
+              placeholder="请选择分类"
+              options={categoryOptions}
+              loading={catLoading}
+            />
           </Form.Item>
           <Form.Item name="cover" label="封面地址">
             <Input placeholder="图片 URL" />
