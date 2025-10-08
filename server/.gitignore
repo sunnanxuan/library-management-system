@@ -1,0 +1,28 @@
+# macOS
+.DS_Store
+
+# Node
+node_modules/
+npm-debug.log*
+yarn.lock
+pnpm-lock.yaml
+
+# Build outputs
+build/
+dist/
+coverage/
+
+# Env files
+.env
+.env.*
+server/.env
+src/.env
+*.local
+
+# Editor/IDE
+.vscode/
+.idea/
+
+# Logs
+logs/
+*.log
