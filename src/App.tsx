@@ -9,6 +9,7 @@ import { BookListPage, BookAddPage } from './pages/book';
 import { BorrowListPage, BorrowAddPage } from './pages/borrow';
 import { CategoryListPage, CategoryAddPage } from './pages/category';
 import { UserListPage, UserAddPage } from './pages/user';
+import HomePage from './pages/home/index';
 
 type RequireAuthProps = { children: React.ReactElement };
 
@@ -71,6 +72,8 @@ const App: React.FC = () => {
             <Route path="list" element={<UserListPage />} />
             <Route path="add" element={<UserAddPage />} />
           </Route>
+
+          <Route path="/home" element={<HomePage />} />
 
         </Route>
 

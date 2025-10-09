@@ -1,18 +1,18 @@
 // src/components/layout/index.tsx
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Layout, Menu, Breadcrumb, theme, Button, Dropdown, Space, Typography, Card,
+  Layout, Menu, Breadcrumb, theme, Button, Dropdown, Space, Typography,
 } from 'antd';
 import type { MenuProps } from 'antd';
 import {
-  BookOutlined, TeamOutlined, FileSearchOutlined, SettingOutlined,
+  BookOutlined, TeamOutlined, FileSearchOutlined,
   AppstoreOutlined, PlusOutlined, UnorderedListOutlined,
   MenuFoldOutlined, MenuUnfoldOutlined, UserOutlined,
 } from '@ant-design/icons';
 import { useLocation, useNavigate, Outlet } from 'react-router-dom';
 
 const { Header, Sider, Content } = Layout;
-const { Title, Text } = Typography;
+const { Title } = Typography;
 
 type Key = string;
 
@@ -96,10 +96,8 @@ const AppLayout: React.FC = () => {
   const navigate = useNavigate();
   const { pathname } = useLocation();
 
-  // 选中项跟随路由
   const activeKey = pathname;
 
-  // 展开父级菜单：/book/list -> 展开 /book
   const computedOpenKeys = useMemo(() => {
     const trails = findTrails(menuItems!, activeKey);
     return trails ? trails.keyTrail.slice(0, -1) : [];
@@ -133,6 +131,8 @@ const AppLayout: React.FC = () => {
     },
   ];
 
+  const goHome = () => navigate('/home');
+
   return (
     <Layout style={{ minHeight: '100vh' }}>
       <Sider
@@ -146,7 +146,14 @@ const AppLayout: React.FC = () => {
         width={220}
         style={{ background: '#fff' }}
       >
+        {/* 顶部 Logo/标题 —— 点击回到首页 */}
         <div
+          role="button"
+          tabIndex={0}
+          onClick={goHome}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') goHome();
+          }}
           style={{
             height: 56,
             paddingInline: 16,
@@ -154,6 +161,8 @@ const AppLayout: React.FC = () => {
             alignItems: 'center',
             gap: 8,
             borderBottom: '1px solid #f0f0f0',
+            cursor: 'pointer',
+            userSelect: 'none',
           }}
         >
           <BookOutlined style={{ fontSize: 20, color: '#1677ff' }} />
@@ -207,7 +216,6 @@ const AppLayout: React.FC = () => {
               borderRadius: borderRadiusLG,
             }}
           >
-            {/* 这里承载子路由内容 */}
             <Outlet />
           </div>
         </Content>
