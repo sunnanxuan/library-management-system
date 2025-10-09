@@ -1,38 +1,60 @@
+// src/pages/login/index.tsx
 import React, { useState } from 'react';
 import { Button, Input, Form, message, Card, Checkbox, Typography } from 'antd';
 import { UserOutlined, LockOutlined } from '@ant-design/icons';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
+import { setAuth } from '../../utils/auth';
 import 'antd/dist/reset.css';
 
+const { Text } = Typography;
+
 type LoginValues = {
-  email: string;
+  account: string;     // ← 使用“账号”
   password: string;
   remember?: boolean;
 };
 
-const { Text } = Typography;
+const API_BASE = process.env.REACT_APP_API_BASE || 'http://localhost:4000/api';
 
 const LoginPage: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const navigate = useNavigate();
+  const location = useLocation() as any;
 
-  const onFinish = (values: LoginValues) => {
-    const { email, password } = values;
+  const onFinish = async (values: LoginValues) => {
     setLoading(true);
-
-    // 模拟异步登录
-    setTimeout(() => {
-      setLoading(false);
-      if (email === 'admin@example.com' && password === '123456') {
-        // ✅ 记录登录态（示例用本地存储）
-        localStorage.setItem('auth', '1');
-        message.success('✅ Login successful!');
-        // ✅ 跳转到首页
-        navigate('/home', { replace: true });
-      } else {
-        message.error('❌ Invalid email or password.');
+    try {
+      const res = await fetch(`${API_BASE}/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(values), // { account, password }
+      });
+      if (!res.ok) {
+        const txt = await res.text();
+        try {
+          const j = JSON.parse(txt);
+          throw new Error(j.error || txt);
+        } catch {
+          throw new Error(txt);
+        }
       }
-    }, 800);
+      const data = await res.json(); // { token, user }
+      setAuth(data);
+
+      message.success('登录成功');
+      const role = data?.user?.role;
+      // 优先跳转回原目标（未授权被拦截时会带上）
+      const to = location.state?.from?.pathname;
+      if (role === 'admin') {
+        navigate(to || '/home', { replace: true });
+      } else {
+        navigate('/reader', { replace: true });
+      }
+    } catch (e: any) {
+      message.error(e?.message || '登录失败');
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
@@ -57,45 +79,42 @@ const LoginPage: React.FC = () => {
           disabled={loading}
         >
           <Form.Item
-            label="Email"
-            name="email"
-            rules={[
-              { required: true, message: 'Please input your email!' },
-              { type: 'email', message: 'Invalid email format!' },
-            ]}
+            label="账号"
+            name="account"
+            rules={[{ required: true, message: '请输入账号' }]}
           >
             <Input
               prefix={<UserOutlined />}
-              placeholder="admin@example.com"
-              autoComplete="email"
+              placeholder="例如：admin"
+              autoComplete="username"
               allowClear
             />
           </Form.Item>
 
           <Form.Item
-            label="Password"
+            label="密码"
             name="password"
-            rules={[{ required: true, message: 'Please input your password!' }]}
+            rules={[{ required: true, message: '请输入密码' }]}
           >
             <Input.Password
               prefix={<LockOutlined />}
-              placeholder="123456"
+              placeholder="••••••"
               autoComplete="current-password"
             />
           </Form.Item>
 
           <Form.Item name="remember" valuePropName="checked" style={{ marginBottom: 8 }}>
-            <Checkbox>Remember me</Checkbox>
+            <Checkbox>记住我</Checkbox>
           </Form.Item>
 
           <Form.Item style={{ marginTop: 8 }}>
             <Button type="primary" htmlType="submit" block loading={loading} size="large">
-              Log In
+              登录
             </Button>
           </Form.Item>
 
           <Text type="secondary" style={{ display: 'block', textAlign: 'center' }}>
-            Demo: <b>admin@example.com</b> / <b>123456</b>
+            提示：请用后端已创建的账号密码登录（例如 <b>admin / 你的密码</b>）
           </Text>
         </Form>
       </Card>

@@ -15,6 +15,7 @@ const { Header, Sider, Content } = Layout;
 const { Title } = Typography;
 
 type Key = string;
+const API_BASE = process.env.REACT_APP_API_BASE || 'http://localhost:4000/api';
 
 const menuItems: MenuProps['items'] = [
   {
@@ -96,6 +97,53 @@ const AppLayout: React.FC = () => {
   const navigate = useNavigate();
   const { pathname } = useLocation();
 
+  // 读取本地登录信息
+  type AuthState = { token?: string; user?: { name?: string; role?: string } } | string | null;
+  const parseAuth = (): { token?: string; userName?: string; role?: string } => {
+    try {
+      const raw = localStorage.getItem('auth');
+      if (!raw) return {};
+      const v: AuthState = JSON.parse(raw);
+      if (v && typeof v === 'object') {
+        return { token: (v as any).token, userName: (v as any).user?.name, role: (v as any).user?.role };
+      }
+      // 兼容早期把 'auth' 存成 '1' 的情况
+      return {};
+    } catch {
+      // 兼容早期把 'auth' 存成 '1'
+      return {};
+    }
+  };
+
+  const [userName, setUserName] = useState<string>('');   // 右上角显示的名称
+  const [collapsed, setCollapsed] = useState(false);
+
+  // 若本地没有 name，则尝试 /auth/me 获取
+  useEffect(() => {
+    const { token, userName } = parseAuth();
+    if (userName) {
+      setUserName(userName);
+      return;
+    }
+    // 本地没有 name：尝试从后端拿
+    const fetchMe = async () => {
+      try {
+        const res = await fetch(`${API_BASE}/auth/me`, {
+          credentials: 'include',
+          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        });
+        if (!res.ok) return;
+        const me = await res.json();
+        const next = { token, user: me };
+        localStorage.setItem('auth', JSON.stringify(next));
+        setUserName(me?.name || '用户');
+      } catch {
+        // ignore
+      }
+    };
+    fetchMe();
+  }, [pathname]);
+
   const activeKey = pathname;
 
   const computedOpenKeys = useMemo(() => {
@@ -103,7 +151,6 @@ const AppLayout: React.FC = () => {
     return trails ? trails.keyTrail.slice(0, -1) : [];
   }, [activeKey]);
 
-  const [collapsed, setCollapsed] = useState(false);
   const [openKeys, setOpenKeys] = useState<string[]>(computedOpenKeys);
   useEffect(() => setOpenKeys(computedOpenKeys), [computedOpenKeys]);
 
@@ -118,9 +165,8 @@ const AppLayout: React.FC = () => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  // 只有“退出登录”一项
   const userMenu: MenuProps['items'] = [
-    { key: 'profile', label: '个人资料' },
-    { key: 'divider', type: 'divider' },
     {
       key: 'logout',
       label: '退出登录',
@@ -198,10 +244,10 @@ const AppLayout: React.FC = () => {
               <Breadcrumb items={breadcrumbItems} />
             </Space>
 
-            <Dropdown menu={{ items: userMenu }}>
+            <Dropdown menu={{ items: userMenu }} trigger={['click']}>
               <Space style={{ cursor: 'pointer' }}>
                 <UserOutlined />
-                管理员
+                {userName || '用户'}
               </Space>
             </Dropdown>
           </div>
