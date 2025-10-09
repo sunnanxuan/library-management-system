@@ -8,70 +8,50 @@ import type { ColumnsType } from 'antd/es/table';
 import { PlusOutlined, SearchOutlined, ReloadOutlined } from '@ant-design/icons';
 
 const { Title } = Typography;
-const LS_KEY = 'users';
+
+// 后端 API 根地址（前端 .env 可配置 REACT_APP_API_BASE）
+const API_BASE = process.env.REACT_APP_API_BASE || 'http://localhost:4000/api';
 
 type User = {
-  id: string;
-  account: string;        // 账号
-  username: string;       // 用户名
+  id?: string;              // 兼容 id/_id
+  _id?: string;
+  account: string;          // 账号
+  name: string;             // 名称（后端字段是 name）
   status: 'enabled' | 'disabled';
-  createdAt: string;      // YYYY-MM-DD
+  role: 'user' | 'admin';   // ✅ 新增：角色
+  createdAt?: string;       // ISO 字符串（这里显示前 10 位）
 };
 
-type UserForm = Omit<User, 'id' | 'createdAt'>;
-type Query = { name?: string; status?: 'enabled' | 'disabled' };
+type UserForm = Omit<User, 'id' | '_id' | 'createdAt'>;
+type Query = { name?: string; status?: 'enabled' | 'disabled'; role?: 'user' | 'admin' };
 
 const STATUS_OPTIONS = [
   { label: '启用', value: 'enabled' },
   { label: '禁用', value: 'disabled' },
 ];
 
-// 本地无数据时的演示数据
-const seed: User[] = [
-  { id: 'u1', account: '100001', username: '张三', status: 'enabled',  createdAt: '2023-06-11' },
-  { id: 'u2', account: '100002', username: '李四', status: 'disabled', createdAt: '2023-06-11' },
-  { id: 'u3', account: '100003', username: '王五', status: 'enabled',  createdAt: '2023-06-11' },
-  { id: 'u4', account: '100004', username: '赵六', status: 'enabled',  createdAt: '2023-06-11' },
-  { id: 'u5', account: '100005', username: '钱七', status: 'disabled', createdAt: '2023-06-11' },
-  { id: 'u6', account: '100006', username: '孙八', status: 'enabled',  createdAt: '2023-06-11' },
-  { id: 'u7', account: '100007', username: '周九', status: 'enabled',  createdAt: '2023-06-11' },
-  { id: 'u8', account: '100008', username: '吴十', status: 'disabled', createdAt: '2023-06-11' },
-  { id: 'u9', account: '100009', username: '郑十一', status: 'enabled', createdAt: '2023-06-11' },
-  { id: 'u10', account: '100010', username: '冯十二', status: 'enabled', createdAt: '2023-06-11' }, 
-  { id: 'u11', account: '100011', username: '陈十三', status: 'disabled', createdAt: '2023-06-11' },
-  { id: 'u12', account: '100012', username: '褚十四', status: 'enabled', createdAt: '2023-06-11' },
-  { id: 'u13', account: '100013', username: '卫十五', status: 'enabled', createdAt: '2023-06-11' },
-  { id: 'u14', account: '100014', username: '蒋十六', status: 'disabled', createdAt: '2023-06-11' },
-  { id: 'u15', account: '100015', username: '沈十七', status: 'enabled', createdAt: '2023-06-11' },
+const ROLE_OPTIONS = [
+  { label: '用户', value: 'user' as const },
+  { label: '管理员', value: 'admin' as const },
 ];
 
-
 const UserListPage: React.FC = () => {
-  // 数据持久化
-  const [data, setData] = useState<User[]>(() => {
-    const raw = localStorage.getItem(LS_KEY);
-    return raw ? (JSON.parse(raw) as User[]) : seed;
-  });
-  useEffect(() => {
-    localStorage.setItem(LS_KEY, JSON.stringify(data));
-  }, [data]);
-
-  // 查询
+  const [data, setData] = useState<User[]>([]);
   const [form] = Form.useForm<Query>();
   const [query, setQuery] = useState<Query>({});
   const [loading, setLoading] = useState(false);
 
-  // 新增/编辑
+  // 新增/编辑（仍是本地编辑；如要落库可改为调用后端）
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editing, setEditing] = useState<User | null>(null);
   const [editForm] = Form.useForm<UserForm>();
 
-  // ========= 关键：内部滚动 + 自适应高度（避免整页滚动） =========
+  // ========= 表格内部滚动 + 自适应高度 =========
   const tableWrapRef = useRef<HTMLDivElement>(null);
   const [tableY, setTableY] = useState<number>(420);
   useEffect(() => {
-    const BOTTOM_GAP = 128; // 分页 + 卡片内边距 + 余量（越大页面越“短”）
-    const MIN_Y = 260;      // 表格最小可视高度
+    const BOTTOM_GAP = 128; // 分页 + 卡片内边距 + 余量
+    const MIN_Y = 260;
     const calc = () => {
       const top = tableWrapRef.current?.getBoundingClientRect().top ?? 0;
       const vh = window.innerHeight;
@@ -82,52 +62,104 @@ const UserListPage: React.FC = () => {
     window.addEventListener('resize', calc);
     return () => window.removeEventListener('resize', calc);
   }, []);
-  // =========================================================
+  // =============================================
 
-  // 过滤
+  // 拉取用户列表（兼容：数组 或 { list }）
+  const fetchUsers = async (q: Query = {}) => {
+    try {
+      setLoading(true);
+      const usp = new URLSearchParams();
+      if (q.name) {
+        usp.set('name', q.name);
+        usp.set('keyword', q.name); // 兼容后端可能的参数名
+      }
+      if (q.status) usp.set('status', q.status);
+      if (q.role) usp.set('role', q.role);
+
+      const url = `${API_BASE}/users${usp.toString() ? `?${usp.toString()}` : ''}`;
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(await res.text());
+
+      const payload = await res.json();
+      const arr: any[] = Array.isArray(payload)
+        ? payload
+        : (payload && Array.isArray(payload.list) ? payload.list : []);
+
+      const normalized: User[] = arr.map((u: any) => ({
+        id: String(u.id || u._id || ''),
+        _id: u._id,
+        account: u.account || '',
+        name: u.name || u.username || '',
+        status: (u.status === 'disabled' ? 'disabled' : 'enabled') as User['status'],
+        role: (u.role === 'admin' ? 'admin' : 'user') as User['role'], // ✅ 取后端角色
+        createdAt: u.createdAt ? String(u.createdAt).slice(0, 10) : undefined,
+      }));
+
+      setData(normalized);
+    } catch (e: any) {
+      message.error(`加载用户失败：${e?.message || e}`);
+      setData([]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchUsers({});
+  }, []);
+
+  // 过滤（前端二次过滤）
   const filtered = useMemo(() => {
     const nameQ = (query.name ?? '').trim().toLowerCase();
     const statusQ = query.status;
+    const roleQ = query.role;
     return data.filter(d => {
       const byName =
         !nameQ ||
-        d.username.toLowerCase().includes(nameQ) ||
-        d.account.toLowerCase().includes(nameQ);
+        d.name?.toLowerCase().includes(nameQ) ||
+        d.account?.toLowerCase().includes(nameQ);
       const byStatus = !statusQ || d.status === statusQ;
-      return byName && byStatus;
+      const byRole = !roleQ || d.role === roleQ;
+      return byName && byStatus && byRole;
     });
   }, [data, query]);
 
   // 事件
   const onSearch = () => {
     form.validateFields().then(v => {
-      setLoading(true);
       setQuery(v);
-      setTimeout(() => setLoading(false), 300);
+      fetchUsers(v); // 同步走后端筛选
     });
   };
+
   const onReset = () => {
     form.resetFields();
     setQuery({});
+    fetchUsers({});
   };
 
   const onAdd = () => {
     setEditing(null);
     editForm.resetFields();
+    editForm.setFieldsValue({ status: 'enabled', role: 'user' } as any);
     setDrawerOpen(true);
   };
+
   const onEdit = (record: User) => {
     setEditing(record);
     editForm.setFieldsValue({
       account: record.account,
-      username: record.username,
+      name: record.name,
       status: record.status,
-    });
+      role: record.role,
+    } as any);
     setDrawerOpen(true);
   };
+
   const onDelete = (record: User) => {
-    setData(prev => prev.filter(d => d.id !== record.id));
-    message.success('已删除');
+    // 这里只本地删除以保持页面交互；如需落库，可调用 DELETE /api/users/:id 再刷新
+    setData(prev => prev.filter(d => (d.id || d._id) !== (record.id || record._id)));
+    message.success('已删除（仅本地）');
   };
 
   const onSubmit = () => {
@@ -135,7 +167,7 @@ const UserListPage: React.FC = () => {
       const dup = data.some(
         d =>
           d.account.trim() === values.account.trim() &&
-          (!editing || d.id !== editing.id)
+          (!editing || (d.id || d._id) !== (editing.id || editing._id))
       );
       if (dup) {
         message.warning('该账号已存在');
@@ -144,21 +176,25 @@ const UserListPage: React.FC = () => {
 
       if (editing) {
         setData(prev =>
-          prev.map(d => (d.id === editing.id ? { ...d, ...values } : d))
+          prev.map(d =>
+            (d.id || d._id) === (editing.id || editing._id)
+              ? { ...d, ...values }
+              : d
+          )
         );
-        message.success('已保存修改');
+        message.success('已保存修改（仅本地）');
       } else {
         const id = String(Date.now());
         const createdAt = new Date().toISOString().slice(0, 10);
         const newUser: User = { id, createdAt, ...values };
         setData(prev => [newUser, ...prev]);
-        message.success('新增成功');
+        message.success('新增成功（仅本地）');
       }
       setDrawerOpen(false);
     });
   };
 
-  // 列定义
+  // 列定义：新增“角色”列
   const columns: ColumnsType<User> = [
     {
       title: <span style={{ fontWeight: 700 }}>账号</span>,
@@ -166,15 +202,30 @@ const UserListPage: React.FC = () => {
       key: 'account',
       width: 200,
       render: (v: string) => <span style={{ fontSize: 12, fontWeight: 600 }}>{v}</span>,
-      sorter: (a, b) => a.account.localeCompare(b.account),
+      sorter: (a, b) => (a.account || '').localeCompare(b.account || ''),
     },
     {
-      title: <span style={{ fontWeight: 700 }}>用户名</span>,
-      dataIndex: 'username',
-      key: 'username',
+      title: <span style={{ fontWeight: 700 }}>名称</span>,
+      dataIndex: 'name',
+      key: 'name',
       width: 180,
       render: (v: string) => <span style={{ fontSize: 12, fontWeight: 600 }}>{v}</span>,
-      sorter: (a, b) => a.username.localeCompare(b.username),
+      sorter: (a, b) => (a.name || '').localeCompare(b.name || ''),
+    },
+    {
+      title: <span style={{ fontWeight: 700 }}>角色</span>, // ✅ 新增
+      dataIndex: 'role',
+      key: 'role',
+      width: 120,
+      render: (r: User['role']) =>
+        r === 'admin' ? (
+          <Tag color="blue" style={{ fontSize: 12, paddingInline: 8 }}>管理员</Tag>
+        ) : (
+          <Tag color="default" style={{ fontSize: 12, paddingInline: 8 }}>用户</Tag>
+        ),
+      filters: ROLE_OPTIONS.map(o => ({ text: o.label, value: o.value })),
+      onFilter: (val, rec) => rec.role === val,
+      sorter: (a, b) => (a.role || '').localeCompare(b.role || ''),
     },
     {
       title: <span style={{ fontWeight: 700 }}>状态</span>,
@@ -195,8 +246,8 @@ const UserListPage: React.FC = () => {
       dataIndex: 'createdAt',
       key: 'createdAt',
       width: 140,
-      render: (v: string) => <span style={{ fontSize: 12, fontWeight: 600 }}>{v}</span>,
-      sorter: (a, b) => a.createdAt.localeCompare(b.createdAt),
+      render: (v?: string) => <span style={{ fontSize: 12, fontWeight: 600 }}>{v || '—'}</span>,
+      sorter: (a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''),
     },
     {
       title: <span style={{ fontWeight: 700 }}>操作</span>,
@@ -208,7 +259,7 @@ const UserListPage: React.FC = () => {
           <Button type="link" size="small" style={{ fontWeight: 600 }} onClick={() => onEdit(record)}>
             编辑
           </Button>
-          <Popconfirm title="确认删除该用户？" onConfirm={() => onDelete(record)}>
+          <Popconfirm title="确认删除该用户？（仅本地）" onConfirm={() => onDelete(record)}>
             <Button type="link" size="small" danger style={{ fontWeight: 600 }}>
               删除
             </Button>
@@ -226,7 +277,7 @@ const UserListPage: React.FC = () => {
           添加
         </Button>
       }
-      bodyStyle={{ paddingTop: 12, paddingBottom: 8 }}  // 收紧留白，避免整页滚动
+      bodyStyle={{ paddingTop: 12, paddingBottom: 8 }}
     >
       {/* 筛选区（小号+紧凑） */}
       <Form<Query>
@@ -237,10 +288,13 @@ const UserListPage: React.FC = () => {
         style={{ marginBottom: 8, display: 'flex', flexWrap: 'wrap', gap: 12 }}
       >
         <Form.Item name="name" label={<span style={{ fontWeight: 600 }}>名称</span>}>
-          <Input allowClear placeholder="账号/用户名" style={{ width: 220, fontWeight: 600 }} />
+          <Input allowClear placeholder="账号/名称" style={{ width: 220, fontWeight: 600 }} />
         </Form.Item>
         <Form.Item name="status" label={<span style={{ fontWeight: 600 }}>状态</span>}>
           <Select allowClear placeholder="请选择" options={STATUS_OPTIONS} style={{ width: 160, fontWeight: 600 }} />
+        </Form.Item>
+        <Form.Item name="role" label={<span style={{ fontWeight: 600 }}>角色</span>}>
+          <Select allowClear placeholder="请选择" options={ROLE_OPTIONS} style={{ width: 160, fontWeight: 600 }} />
         </Form.Item>
         <Form.Item>
           <Space>
@@ -268,19 +322,19 @@ const UserListPage: React.FC = () => {
           }}
         >
           <Table<User>
-            rowKey="id"
+            rowKey={(r) => r.id || r._id!}  // 兼容 id/_id
             columns={columns}
             dataSource={filtered}
             loading={loading}
             pagination={{ pageSize: 10, showSizeChanger: false, size: 'small', style: { marginTop: 8 } }}
-            scroll={{ x: 980, y: tableY }}  // ← 内部滚动高度
+            scroll={{ x: 980, y: tableY }}
             sticky
             size="small"
           />
         </ConfigProvider>
       </div>
 
-      {/* 新增/编辑 抽屉 */}
+      {/* 新增/编辑 抽屉（仅本地修改；如需落库可改成调用 PUT /api/users/:id） */}
       <Drawer
         title={editing ? '编辑用户' : '新增用户'}
         open={drawerOpen}
@@ -298,8 +352,11 @@ const UserListPage: React.FC = () => {
           <Form.Item name="account" label="账号" rules={[{ required: true, message: '请输入账号' }]}>
             <Input placeholder="如：学号/工号/邮箱/手机号" />
           </Form.Item>
-          <Form.Item name="username" label="用户名" rules={[{ required: true, message: '请输入用户名' }]}>
+          <Form.Item name="name" label="名称" rules={[{ required: true, message: '请输入名称' }]}>
             <Input placeholder="如：张三" />
+          </Form.Item>
+          <Form.Item name="role" label="角色" rules={[{ required: true, message: '请选择角色' }]} initialValue="user">
+            <Select options={ROLE_OPTIONS} />
           </Form.Item>
           <Form.Item name="status" label="状态" rules={[{ required: true, message: '请选择状态' }]} initialValue="enabled">
             <Select options={STATUS_OPTIONS} />

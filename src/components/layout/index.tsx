@@ -53,7 +53,6 @@ const menuItems: MenuProps['items'] = [
       { key: '/user/add', icon: <PlusOutlined />, label: '用户添加' },
     ],
   },
-  { key: '/settings', icon: <SettingOutlined />, label: '系统设置' },
 ];
 
 function getLabel(node: NonNullable<MenuProps['items']>[number] | undefined): string {

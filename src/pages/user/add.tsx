@@ -1,52 +1,33 @@
 // src/pages/user/add.tsx
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
-  Card, Form, Input, Radio, Button, Space, Typography, message,
+  Card, Form, Input, Radio, Button, Space, Typography, message, notification,
 } from 'antd';
 
 const { Title } = Typography;
 
-const LS_KEY = 'users';
-
-type UserStored = {
-  id: string;
-  account: string;
-  username: string;
-  status: 'enabled' | 'disabled';
-  createdAt: string;
-  // 下面这些是“添加页”额外采集的字段，列表页不会用到，但保存在本地
-  gender?: 'male' | 'female';
-  role?: 'user' | 'admin';
-  password?: string;
-};
+// 读 .env 的 REACT_APP_API_BASE，兜底为本地后端
+const API_BASE = process.env.REACT_APP_API_BASE || 'http://localhost:4000/api';
 
 type UserForm = {
   account: string;
-  username: string;
-  password: string;
+  name: string;                  // 注意：后端字段是 name（不是 username）
   gender: 'male' | 'female';
+  phone?: string;                // 可选
+  password: string;
   status: 'enabled' | 'disabled';
   role: 'user' | 'admin';
+  remark?: string;
 };
-
-function readUsers(): UserStored[] {
-  try {
-    const raw = localStorage.getItem(LS_KEY);
-    return raw ? (JSON.parse(raw) as UserStored[]) : [];
-  } catch {
-    return [];
-  }
-}
-function saveUsers(list: UserStored[]) {
-  localStorage.setItem(LS_KEY, JSON.stringify(list));
-}
 
 const UserAddPage: React.FC = () => {
   const [form] = Form.useForm<UserForm>();
-  const [data, setData] = useState<UserStored[]>(() => readUsers());
   const [submitting, setSubmitting] = useState(false);
 
-  // —— 让白色卡片区域“刚好铺满”但不过长（与其他页面一致）——
+  // ✅ notification 上下文（不加这个有些项目里可能不弹）
+  const [api, contextHolder] = notification.useNotification();
+
+  // —— 让白色卡片区域“刚好铺满但不过长”（保持你原来的观感）——
   const wrapRef = useRef<HTMLDivElement>(null);
   const [bodyH, setBodyH] = useState<number>(520);
   useEffect(() => {
@@ -66,26 +47,44 @@ const UserAddPage: React.FC = () => {
   // ---------------------------------------------------------------
 
   const onFinish = async (values: UserForm) => {
-    // 账号不能重复
-    const dup = data.some(d => d.account.trim() === values.account.trim());
-    if (dup) {
-      message.warning('该账号已存在');
-      return;
-    }
-
-    const id = String(Date.now());
-    const createdAt = new Date().toISOString().slice(0, 10);
-    const newUser: UserStored = { id, createdAt, ...values };
-
     try {
       setSubmitting(true);
-      const next = [newUser, ...data];
-      setData(next);
-      saveUsers(next);
+      const res = await fetch(`${API_BASE}/users`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(values),
+      });
+
+      if (!res.ok) {
+        const txt = await res.text();
+        let msg = txt;
+        try {
+          const j = JSON.parse(txt);
+          msg = j.error || txt;
+        } catch {}
+        throw new Error(msg);
+      }
+
+      // 解析返回，拿到后端回传的用户名称用于提示
+      let createdName = values.name;
+      try {
+        const data = await res.json();
+        createdName = data?.name || values.name;
+      } catch {
+        // 后端没返回 JSON 也没关系，直接用表单里的 name
+      }
+
+      // ✅ 更明显的成功提示（右上角气泡）
+      api.success({
+        message: '创建成功',
+        description: `已创建用户「${createdName}」`,
+        placement: 'topRight',
+        duration: 2.5,
+      });
+      // 兜底轻提示（即便 notification 被全局配置关闭也能看到）
       message.success('创建成功');
+
       form.resetFields();
-      // 如果希望创建后跳回列表：
-      // navigate('/user/list');
     } catch (e: any) {
       message.error(`创建失败：${e?.message || e}`);
     } finally {
@@ -106,6 +105,9 @@ const UserAddPage: React.FC = () => {
           flexDirection: 'column',
         }}
       >
+        {/* 🔔 必须渲染在页面里，notification 才能工作 */}
+        {contextHolder}
+
         <Form<UserForm>
           form={form}
           layout="horizontal"
@@ -133,7 +135,7 @@ const UserAddPage: React.FC = () => {
 
           <Form.Item
             label="名称"
-            name="username"
+            name="name"
             rules={[{ required: true, message: '请输入名称' }]}
             extra="用于展示的名称"
             style={{ marginBottom: 10 }}
@@ -150,6 +152,20 @@ const UserAddPage: React.FC = () => {
               <Radio value="male">男</Radio>
               <Radio value="female">女</Radio>
             </Radio.Group>
+          </Form.Item>
+
+          <Form.Item
+            label="手机号"
+            name="phone"
+            rules={[
+              {
+                pattern: /^1[3-9]\d{9}$/,
+                message: '请输入有效的 11 位手机号',
+              },
+            ]}
+            style={{ marginBottom: 10 }}
+          >
+            <Input placeholder="可选：11 位大陆手机号" />
           </Form.Item>
 
           <Form.Item
@@ -176,6 +192,11 @@ const UserAddPage: React.FC = () => {
               <Radio value="user">用户</Radio>
               <Radio value="admin">管理员</Radio>
             </Radio.Group>
+          </Form.Item>
+
+          {/* 可选：备注 */}
+          <Form.Item label="备注" name="remark" style={{ marginBottom: 18 }}>
+            <Input.TextArea rows={3} placeholder="可以填写一些备注信息（可选）" />
           </Form.Item>
 
           {/* 提交按钮居中 */}

@@ -34,6 +34,7 @@ app.use('/api/categories', require('./routes/categories'));
 app.use('/api/books', require('./routes/books'));
 app.use('/api/borrows', require('./routes/borrows')); // ✅ 新增：借阅相关 API
 app.use('/api/upload', require('./routes/upload'));   // 表单上传 / URL 拉取到 GridFS
+app.use('/api/users', require('./routes/users'));
 
 // ===== GridFS 文件读取（浏览器直接访问）=====
 const filesRouter = require('./routes/files');
